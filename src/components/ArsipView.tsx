@@ -12,9 +12,11 @@ import {
   X,
   UploadCloud,
   AlertCircle,
-  Tag
+  Tag,
+  ArrowUpRight,
+  Globe
 } from 'lucide-react';
-import { ArchiveTemplate, UserProfile, TemplateCategory } from '../types';
+import { ArchiveTemplate, UserProfile } from '../types';
 import { validateFile } from '../lib/supabase';
 
 interface ArsipViewProps {
@@ -57,10 +59,11 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [judul, setJudul] = useState('');
   const [kategori, setKategori] = useState<string>('Instagram Post');
-  const [fileName, setFileName] = useState('');
-  const [fileUrl, setFileUrl] = useState('');
-  const [fileSize, setFileSize] = useState<number | undefined>(undefined);
-  const [previewUrl, setPreviewUrl] = useState('');
+  const [uploadType, setUploadType] = useState<'file' | 'canva'>('file');
+  const [canvaLink, setCanvaLink] = useState('');
+  
+  // Multiple files upload
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -75,20 +78,18 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
 
   const handleFileSelect = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const file = files[0];
-    const check = validateFile(file);
-    if (!check.valid) {
-      setErrorMsg(check.error || 'File tidak valid.');
-      return;
+    const fileArr = Array.from(files);
+    
+    // Validate each file
+    for (const file of fileArr) {
+      const check = validateFile(file);
+      if (!check.valid) {
+        setErrorMsg(check.error || 'File tidak valid.');
+        return;
+      }
     }
 
-    const objUrl = URL.createObjectURL(file);
-    setFileName(file.name);
-    setFileUrl(objUrl);
-    setFileSize(file.size);
-    if (file.type.startsWith('image/')) {
-      setPreviewUrl(objUrl);
-    }
+    setSelectedFiles(fileArr);
     setErrorMsg(null);
   };
 
@@ -98,28 +99,64 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
       setErrorMsg('Judul template wajib diisi.');
       return;
     }
-    if (!fileName) {
-      setErrorMsg('Harap pilih file template master yang akan diunggah.');
-      return;
+
+    if (uploadType === 'canva') {
+      if (!canvaLink.trim()) {
+        setErrorMsg('Link Canva wajib diisi.');
+        return;
+      }
+      if (!canvaLink.toLowerCase().includes('canva.com')) {
+        setErrorMsg('Harap masukkan URL Link Canva yang valid.');
+        return;
+      }
+    } else {
+      if (selectedFiles.length === 0) {
+        setErrorMsg('Harap pilih minimal 1 file template master yang akan diunggah.');
+        return;
+      }
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
 
     try {
-      await onUploadTemplate({
-        judul,
-        kategori,
-        file_name: fileName,
-        file_url: fileUrl,
-        file_size: fileSize,
-        preview_url: previewUrl || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80',
-      });
+      if (uploadType === 'canva') {
+        await onUploadTemplate({
+          judul: judul.trim(),
+          kategori,
+          file_name: 'Link_Template_Canva',
+          file_url: canvaLink.trim(),
+          file_size: 0,
+          preview_url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80',
+        });
+      } else {
+        // Upload each file
+        for (let i = 0; i < selectedFiles.length; i++) {
+          const file = selectedFiles[i];
+          const objUrl = URL.createObjectURL(file);
+          
+          // If there is more than 1 file, append the filename or a counter to the title
+          const templateJudul = selectedFiles.length > 1 
+            ? `${judul.trim()} (${file.name.split('.').shift()})` 
+            : judul.trim();
+
+          await onUploadTemplate({
+            judul: templateJudul,
+            kategori,
+            file_name: file.name,
+            file_url: objUrl,
+            file_size: file.size,
+            preview_url: file.type.startsWith('image/') 
+              ? objUrl 
+              : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80',
+          });
+        }
+      }
+
       setIsUploadModalOpen(false);
       setJudul('');
-      setFileName('');
-      setFileUrl('');
-      setFileSize(undefined);
+      setSelectedFiles([]);
+      setCanvaLink('');
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengunggah template.');
     } finally {
@@ -129,6 +166,10 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
 
   const handleDownload = (template: ArchiveTemplate) => {
     onDownloadTemplate(template.id);
+    if (template.file_url.toLowerCase().includes('canva.com') || template.file_name === 'Link_Template_Canva') {
+      window.open(template.file_url, '_blank');
+      return;
+    }
     const a = document.createElement('a');
     a.href = template.file_url;
     a.download = template.file_name || `${template.judul}.zip`;
@@ -148,8 +189,8 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
             <FolderArchive className="w-3.5 h-3.5" />
             <span>Pustaka Template Desain Siap Pakai</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-            Halaman Arsip & Template Kominfo
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight">
+            Arsip & Aset Visual
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-xl">
             Kumpulan template materi publikasi, sertifikat, dan feed resmi yang dapat langsung diunduh dan digunakan oleh perwakilan departemen.
@@ -191,10 +232,12 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
           ))}
         </div>
 
-        {/* Search */}
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
-          <div className="relative w-full sm:w-80">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        {/* Search Bar */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="relative flex-1 max-w-md">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+              <Search className="w-4 h-4" />
+            </div>
             <input
               type="text"
               value={searchQuery}
@@ -269,16 +312,24 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
                     {template.judul}
                   </h3>
                   <div className="flex items-center gap-2 mt-2 text-[11px] text-slate-500">
-                    <span>File: <code className="text-slate-700 font-mono">{template.file_name || 'Template.psd'}</code></span>
-                    {template.file_size && (
-                      <span>• {(template.file_size / (1024 * 1024)).toFixed(1)} MB</span>
+                    {template.file_name === 'Link_Template_Canva' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 border border-purple-200/50 font-bold text-[9px] uppercase tracking-wide">
+                        Canva Template
+                      </span>
+                    ) : (
+                      <>
+                        <span>File: <code className="text-slate-700 font-mono">{template.file_name || 'Template.psd'}</code></span>
+                        {template.file_size && template.file_size > 0 && (
+                          <span>• {(template.file_size / (1024 * 1024)).toFixed(1)} MB</span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
                   <span className="text-[11px] text-slate-400">
-                    Diunduh {template.download_count || 0}x
+                    {template.file_name === 'Link_Template_Canva' ? 'Membuka link' : `Diunduh ${template.download_count || 0}x`}
                   </span>
 
                   <button
@@ -286,8 +337,17 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
                     onClick={() => handleDownload(template)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download</span>
+                    {template.file_name === 'Link_Template_Canva' ? (
+                      <>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                        <span>Buka Canva</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -349,22 +409,84 @@ export const ArsipView: React.FC<ArsipViewProps> = ({
                 </select>
               </div>
 
+              {/* Upload Type Switcher */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  File Master (PSD, AI, CDR, ZIP, PDF, PNG) <span className="text-rose-500">*</span>
+                  Tipe Sumber Template <span className="text-rose-500">*</span>
                 </label>
-                <div className="border-2 border-dashed border-slate-300 hover:border-blue-400 p-4 rounded-xl text-center cursor-pointer">
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.pdf,.psd,.ai,.eps,.zip,.rar"
-                    onChange={(e) => handleFileSelect(e.target.files)}
-                    className="w-full text-xs text-slate-500"
-                  />
-                  {fileName && (
-                    <p className="mt-2 text-xs font-semibold text-blue-600">Terpilih: {fileName}</p>
-                  )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUploadType('file')}
+                    className={`py-2 px-3 text-xs font-semibold rounded-xl border transition-all ${
+                      uploadType === 'file'
+                        ? 'border-blue-600 bg-blue-50 text-blue-700 font-bold'
+                        : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+                    }`}
+                  >
+                    Upload File Master
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadType('canva')}
+                    className={`py-2 px-3 text-xs font-semibold rounded-xl border transition-all ${
+                      uploadType === 'canva'
+                        ? 'border-blue-600 bg-blue-50 text-blue-700 font-bold'
+                        : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+                    }`}
+                  >
+                    Kirim Link Canva
+                  </button>
                 </div>
               </div>
+
+              {uploadType === 'file' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    File Master (PSD, AI, CDR, ZIP, PDF, PNG) - *Bisa pilih lebih dari 1 file* <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="border-2 border-dashed border-slate-300 hover:border-blue-400 p-4 rounded-xl text-center cursor-pointer relative bg-slate-50">
+                    <input
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.pdf,.psd,.ai,.eps,.zip,.rar"
+                      onChange={(e) => handleFileSelect(e.target.files)}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <UploadCloud className="w-8 h-8 text-slate-400 mx-auto mb-1" />
+                    <p className="text-[11px] text-slate-500">Klik atau seret file ke sini</p>
+                    {selectedFiles.length > 0 && (
+                      <div className="mt-2 text-xs font-semibold text-blue-600">
+                        Terpilih {selectedFiles.length} file:
+                        <ul className="text-[10px] text-slate-600 font-mono text-left max-h-24 overflow-y-auto mt-1 list-disc list-inside">
+                          {selectedFiles.map((file, idx) => (
+                            <li key={idx} className="truncate">{file.name}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Link Template Canva <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                      <Globe className="w-4 h-4" />
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      value={canvaLink}
+                      onChange={(e) => setCanvaLink(e.target.value)}
+                      placeholder="https://www.canva.com/design/DA..."
+                      className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
                 <button
