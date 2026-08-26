@@ -199,47 +199,57 @@ class SupabaseService {
           password
         });
         if (error) {
-          // Fallback to local profile check if Supabase connection has no auth user yet
-          const profiles = this.getProfiles();
-          const localUser = profiles.find(p => p.username.toLowerCase() === cleanUsername);
-          if (localUser) {
-            this.setCurrentUser(localUser);
-            return { user: localUser };
-          }
-          return { user: null, error: error.message };
+          return { user: null, error: `Gagal login Supabase: ${error.message}` };
         }
         if (data.user) {
           // Fetch profile
-          const { data: profile } = await this.client
+          const { data: profile, error: profileError } = await this.client
             .from('profiles')
             .select('*')
             .eq('id', data.user.id)
             .single();
 
-          if (profile) {
-            this.setCurrentUser(profile as UserProfile);
-            return { user: profile as UserProfile };
+          if (profileError || !profile) {
+            // Attempt auto-creation of profile for convenience if it doesn't exist yet
+            try {
+              const defaultProfile = {
+                id: data.user.id,
+                username: cleanUsername.includes('@') ? cleanUsername.split('@')[0] : cleanUsername,
+                nama_lengkap: data.user.user_metadata?.nama_lengkap || data.user.email?.split('@')[0] || 'User Baru',
+                role: 'departemen' // Default role
+              };
+              
+              const { error: insertError } = await this.client
+                .from('profiles')
+                .insert(defaultProfile);
+              
+              if (!insertError) {
+                this.setCurrentUser(defaultProfile as UserProfile);
+                return { user: defaultProfile as UserProfile };
+              }
+            } catch (e) {
+              console.error('Failed to auto-create profile:', e);
+            }
+            
+            return { 
+              user: null, 
+              error: `Otentikasi berhasil, namun profil akun dengan ID "${data.user.id}" tidak ditemukan di tabel 'profiles' database Supabase Anda.` 
+            };
           }
+
+          this.setCurrentUser(profile as UserProfile);
+          return { user: profile as UserProfile };
         }
       } catch (err: any) {
-        console.warn('Supabase sign in failed, fallback to local store:', err);
+        return { user: null, error: `Terjadi error saat menghubungi Supabase: ${err.message}` };
       }
     }
 
-    // Local authentication fallback
-    const profiles = this.getProfiles();
-    const user = profiles.find(p => p.username.toLowerCase() === cleanUsername);
-    if (!user) {
-      return { user: null, error: `Username "${username}" tidak ditemukan. Pastikan username sudah benar.` };
-    }
-    
-    // Simple password check for demo
-    if (password.length < 4) {
-      return { user: null, error: 'Password minimal 4 karakter.' };
-    }
-
-    this.setCurrentUser(user);
-    return { user };
+    // Local authentication fallback (Only if Supabase is NOT active)
+    return { 
+      user: null, 
+      error: `Koneksi Supabase tidak aktif. Harap periksa apakah Anda sudah menambahkan VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY ke Environment Variables di dashboard Vercel Anda, lalu lakukan redeploy.` 
+    };
   }
 
   // AUTH: Sign Up new Department
